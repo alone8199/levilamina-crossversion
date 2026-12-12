@@ -214,7 +214,18 @@ jobs:
           $exe.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           & $exe.FullName --version
       - name: xmake 配置（链接 LeviLamina ${{ matrix.ll_version }}）
-        run: xmake f -y -p windows -a x64 -m release --ll_version=${{ matrix.ll_version }} --cv_server_protocol=${{ matrix.server_protocol }} --cv_bds_version=${{ matrix.id }}
+        shell: pwsh
+        run: |
+          xmake f -y -v -p windows -a x64 -m release --ll_version=${{ matrix.ll_version }} --cv_server_protocol=${{ matrix.server_protocol }} --cv_bds_version=${{ matrix.id }}
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "=== 配置失败，打印依赖安装日志 ==="
+            Get-ChildItem "$env:LOCALAPPDATA\.xmake\cache\packages" -Recurse -Filter install.txt -ErrorAction SilentlyContinue |
+              ForEach-Object {
+                Write-Host "----- $($_.FullName)"
+                Get-Content -LiteralPath $_.FullName -Tail 150
+              }
+            exit $LASTEXITCODE
+          }
       - name: xmake 构建
         run: xmake -y -v
       - name: 确认产物
