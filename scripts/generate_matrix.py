@@ -37,7 +37,7 @@ def validate(versions: dict, registry: dict) -> list[str]:
     return problems
 
 
-def selected_versions(versions: dict, only: str | None) -> list[dict]:
+def selected_versions(versions: dict, only: str | None, ll_only: bool = False) -> list[dict]:
     items = versions["versions"]
     if only:
         wanted = {x.strip() for x in only.split(",") if x.strip()}
@@ -45,6 +45,8 @@ def selected_versions(versions: dict, only: str | None) -> list[dict]:
         missing = wanted - {v["id"] for v in items}
         if missing:
             print(f"[warn] 未找到版本: {', '.join(sorted(missing))}", file=sys.stderr)
+    if ll_only:
+        items = [v for v in items if v.get("llVersionVerified")]
     return items
 
 
@@ -225,6 +227,11 @@ def main() -> int:
     ap.add_argument("--emit-matrix", action="store_true", help="只输出单行 matrix JSON 到 stdout")
     ap.add_argument("--target", help="生成指定版本 id 的编译期头文件到 src/generated/")
     ap.add_argument("--only", help="只处理逗号分隔的版本 id")
+    ap.add_argument(
+        "--ll-only",
+        action="store_true",
+        help="只输出 llVersionVerified=true 的版本（真机构建 matrix 用）",
+    )
     args = ap.parse_args()
 
     versions = load("versions.json")
@@ -233,8 +240,12 @@ def main() -> int:
     for p in problems:
         print(f"[warn] {p}", file=sys.stderr)
 
-    items = selected_versions(versions, args.only)
+    items = selected_versions(versions, args.only, args.ll_only)
     if not items:
+        if args.emit_matrix and args.ll_only:
+            # 没有已验证的 LL 版本时给一个空矩阵，让 workflow 的 has_ll 直接为 false
+            print(json.dumps({"include": []}, separators=(",", ":")))
+            return 0
         print("[error] 没有可处理的版本", file=sys.stderr)
         return 1
 

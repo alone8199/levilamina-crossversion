@@ -25,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.gen.outputs.matrix }}
+      matrix_ll: ${{ steps.gen.outputs.matrix_ll }}
+      has_ll: ${{ steps.gen.outputs.has_ll }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -38,6 +40,11 @@ jobs:
             ARGS="--only ${{ github.event.inputs.versions }}"
           fi
           echo "matrix=$(python3 scripts/generate_matrix.py --emit-matrix $ARGS)" >> "$GITHUB_OUTPUT"
+          # 真机构建只跑 llVersionVerified=true 的版本：LL 版本号没核对过的话，
+          # xmake 会因为包不存在直接失败，没必要占 runner。
+          LL_MATRIX="$(python3 scripts/generate_matrix.py --emit-matrix $ARGS --ll-only)"
+          echo "matrix_ll=$LL_MATRIX" >> "$GITHUB_OUTPUT"
+          echo "has_ll=$(printf '%s' "$LL_MATRIX" | python3 -c 'import sys,json;print("true" if json.load(sys.stdin)["include"] else "false")')" >> "$GITHUB_OUTPUT"
       - name: 生成各版本发布描述
         run: python3 scripts/generate_matrix.py $ARGS
       - name: 静态自检
@@ -173,13 +180,13 @@ jobs:
   #     continue-on-error：真机构建失败不影响 standalone 包和 release 的产出。
   build-ll:
     needs: [prepare, build-codecs]
-    if: matrix.ll_verified == true
+    if: needs.prepare.outputs.has_ll == 'true'
     continue-on-error: true
     runs-on: windows-2022
     strategy:
       fail-fast: false
       max-parallel: 2
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix_ll) }}
     name: LL ${{ matrix.ll_version }} / BDS ${{ matrix.id }}
     steps:
       - uses: actions/checkout@v4
