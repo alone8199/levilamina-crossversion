@@ -202,7 +202,15 @@ jobs:
       - name: 安装 xmake
         shell: pwsh
         run: |
-          choco install xmake -y --no-progress
+          # LL 1.x（BDS 1.21.x）的构建脚本只兼容 xmake 2.9 系列：
+          # 3.0.1 下 mimalloc / zlib 的构建脚本会报 "attempt to concatenate a table value"，
+          # levilamina@1.9.9 直接装不上。LL 26.x 用 3.x 正常。
+          $ll = "${{ matrix.ll_version }}"
+          if ($ll -like "26.*") {
+            choco install xmake -y --no-progress
+          } else {
+            choco install xmake --version=2.9.9 -y --no-progress
+          }
           # chocolatey 把 xmake 装到 C:\Program Files\xmake，但不改当前会话的 PATH，
           # 后续步骤会拿到 "xmake 不是可识别的命令"。用 GITHUB_PATH 传给下一步。
           "C:\Program Files\xmake" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
