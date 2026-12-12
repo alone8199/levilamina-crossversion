@@ -56,6 +56,7 @@ def matrix_entries(items: list[dict]) -> list[dict]:
                 "id": v["id"],
                 "bds": v["bds"],
                 "ll_version": v["levilamina"],
+                "ll_verified": bool(v.get("llVersionVerified", False)),
                 "server_protocol": v["serverProtocol"],
                 "artifact": f"CrossVersion-levilamina-{v['id']}-windows-x86_64.zip",
             }
@@ -181,10 +182,13 @@ def write_dist(items: list[dict], registry: dict) -> None:
         (d / "build-config.json").write_text(
             json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
+        # 版本号里不能带点：LeviLamina 解析 manifest 的 semver 时，build metadata 中
+        # 出现 '.' 会报 `Reflection error in field 'version': invalid argument`，
+        # 整个插件都不会被加载（1.9.9 实测）。所以把 BDS 版本号点号去掉放进去。
         manifest = {
             "name": "CrossVersion",
             "entry": "CrossVersion.dll",
-            "version": f"0.1.0+{v['id']}",
+            "version": f"0.1.0+{v['id'].replace('.', '')}",
             "type": "native",
         }
         (d / "manifest.json").write_text(

@@ -165,10 +165,87 @@ jobs:
           path: out/${{ matrix.artifact }}
           retention-days: 30
 
-  # 5. 打 tag 时把 20 个 zip 汇总成一个 Release。
+  # 4b. 真机构建：链接 LeviLamina SDK（xmake + MSVC），产出 LL 真正能加载的 CrossVersion.dll。
+  #     第 4 个 job 走 CMake standalone，产物不链接 LL 统一分配器，LL 会拒绝加载：
+  #       ERROR [LeviLamina] CrossVersion 将不会被加载因为没有使用统一的内存分配操作符。
+  #     所以真机包必须走这条 xmake 路径。只对 llVersionVerified=true 的版本跑，
+  #     避免拿推定出来的 LL 版本号瞎跑（version 不存在时 xmake 会直接失败）。
+  #     continue-on-error：真机构建失败不影响 standalone 包和 release 的产出。
+  build-ll:
+    needs: [prepare, build-codecs]
+    if: matrix.ll_verified == true
+    continue-on-error: true
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    name: LL ${{ matrix.ll_version }} / BDS ${{ matrix.id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-descriptors
+          path: dist
+      - name: 注入本版本 TargetConfig.h
+        run: python scripts/generate_matrix.py --target ${{ matrix.id }}
+      - name: 安装 xmake
+        run: choco install xmake -y --no-progress
+      - name: xmake 配置（链接 LeviLamina ${{ matrix.ll_version }}）
+        run: xmake f -y -p windows -a x64 -m release --ll_version=${{ matrix.ll_version }} --cv_server_protocol=${{ matrix.server_protocol }} --cv_bds_version=${{ matrix.id }}
+      - name: xmake 构建
+        run: xmake -y -v
+      - name: 确认产物
+        shell: pwsh
+        run: |
+          Get-ChildItem bin/CrossVersion -Recurse | Select-Object FullName, Length
+          if (-not (Test-Path "bin/CrossVersion/CrossVersion.dll")) { throw "没有产出 CrossVersion.dll" }
+      - name: 下载可选 codec
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: codecs
+          path: out/codecs
+      - name: 组装真机发布包
+        shell: pwsh
+        run: |
+          $stage = "staging-ll/CrossVersion"
+          New-Item -ItemType Directory -Force -Path $stage, "$stage/lang", "$stage/codecs" | Out-Null
+          Copy-Item "bin/CrossVersion/*" $stage -Recurse -Force
+          Copy-Item "translation_rules.json" "$stage/translation_rules.json" -Force
+          Copy-Item "dist/${{ matrix.id }}/README.txt" "$stage/README.txt" -Force
+          if (Test-Path "out/codecs") {
+            Copy-Item "out/codecs/*" "$stage/codecs/" -Force -ErrorAction SilentlyContinue
+          }
+          $notes = @(
+            "CrossVersion / BDS ${{ matrix.bds }}（真机构建）",
+            "================================================",
+            "LeviLamina  : ${{ matrix.ll_version }}",
+            "Server proto: ${{ matrix.server_protocol }}",
+            "Build       : GitHub Actions xmake + MSVC，链接 LeviLamina SDK",
+            "Commit      : ${{ github.sha }}",
+            "",
+            "这个 DLL 链接了 LeviLamina SDK，使用 LL 的统一内存分配器，可以被 LL 加载。",
+            "网络 hook 是否生效仍取决于 versions.json 里该版本 hookSymbols 是否填写：",
+            "未填写时插件能加载、能注册协议表、能加载 codec，但不接管 BDS 网络收发。",
+            "打包后的版本号取自仓库根目录 manifest.json（不带点号的 build metadata）。"
+          )
+          $notes | Set-Content "$stage/STATUS.txt" -Encoding UTF8
+          New-Item -ItemType Directory -Force -Path "out" | Out-Null
+          Compress-Archive -Path "staging-ll/CrossVersion" -DestinationPath "out/CrossVersion-levilamina-${{ matrix.id }}-windows-x86_64-ll.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-ll-${{ matrix.id }}
+          path: out/CrossVersion-levilamina-${{ matrix.id }}-windows-x86_64-ll.zip
+          retention-days: 30
+
+  # 6. 打 tag 时把各版本 zip 汇总成一个 Release。
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build]
+    needs: [build, build-ll]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
