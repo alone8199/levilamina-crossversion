@@ -179,7 +179,7 @@ jobs:
   #     避免拿推定出来的 LL 版本号瞎跑（version 不存在时 xmake 会直接失败）。
   #     continue-on-error：真机构建失败不影响 standalone 包和 release 的产出。
   build-ll:
-    needs: [prepare, build-codecs]
+    needs: [prepare]
     if: needs.prepare.outputs.has_ll == 'true'
     continue-on-error: true
     runs-on: windows-2022
@@ -200,7 +200,13 @@ jobs:
       - name: 注入本版本 TargetConfig.h
         run: python scripts/generate_matrix.py --target ${{ matrix.id }}
       - name: 安装 xmake
-        run: choco install xmake -y --no-progress
+        shell: pwsh
+        run: |
+          choco install xmake -y --no-progress
+          # chocolatey 把 xmake 装到 C:\Program Files\xmake，但不改当前会话的 PATH，
+          # 后续步骤会拿到 "xmake 不是可识别的命令"。用 GITHUB_PATH 传给下一步。
+          "C:\Program Files\xmake" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          Get-ChildItem "C:\Program Files\xmake" | Select-Object Name
       - name: xmake 配置（链接 LeviLamina ${{ matrix.ll_version }}）
         run: xmake f -y -p windows -a x64 -m release --ll_version=${{ matrix.ll_version }} --cv_server_protocol=${{ matrix.server_protocol }} --cv_bds_version=${{ matrix.id }}
       - name: xmake 构建
